@@ -1,0 +1,36 @@
+# Fly.io configuration. Change `app` if the name is taken.
+#
+# Matches live in memory, so the game must run on ONE machine: a second
+# machine would not know about rooms created on the first. Deploy with
+# `make deploy` (which passes --ha=false) or run `fly scale count 1`.
+
+app = "hlp-game"
+primary_region = "ord"
+
+[build]
+
+[env]
+  PORT = "8080"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 0
+
+  [http_service.concurrency]
+    type = "connections"
+    soft_limit = 400
+    hard_limit = 500
+
+  [[http_service.checks]]
+    grace_period = "5s"
+    interval = "30s"
+    method = "GET"
+    path = "/healthz"
+    timeout = "3s"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "256mb"

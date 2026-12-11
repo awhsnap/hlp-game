@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>HALF-LIFE PROTOCOL</title>
+  <link rel="stylesheet" href="/css/style.css">
+  <script type="importmap">{ "imports": { "three": "/vendor/three.min.js" } }</script>
+</head>
+<body>
+  <canvas id="map"></canvas>
+  <div id="labels"></div>
+
+  <!-- MENU -->
+  <section id="menu" class="screen active">
+    <div class="terminal">
+      <pre class="boot" id="boot"></pre>
+      <h1 class="title" data-text="HALF-LIFE PROTOCOL">HALF-LIFE PROTOCOL</h1>
+      <p class="subtitle">MINISTRY OF CONTINUITY &middot; TIME ALLOCATION TERMINAL</p>
+      <label class="field">CALLSIGN <input id="name" maxlength="16" autocomplete="off" spellcheck="false" value="CITIZEN"></label>
+
+      <div class="modes">
+        <div class="mode">
+          <h2>SKIRMISH</h2>
+          <p>Solo against Ministry-registered rivals.</p>
+          <div class="row">RIVALS
+            <button class="pick" data-rivals="1">1</button>
+            <button class="pick on" data-rivals="2">2</button>
+            <button class="pick" data-rivals="3">3</button>
+          </div>
+          <button id="go-skirmish" class="big">BEGIN ALLOCATION</button>
+        </div>
+        <div class="mode">
+          <h2>GRID WAR</h2>
+          <p>Real time against other citizens. Up to 4 controllers.</p>
+          <button id="go-host" class="big">HOST A GRID</button>
+          <div class="row"><input id="code" maxlength="5" placeholder="CODE" autocomplete="off" spellcheck="false"><button id="go-join">JOIN</button></div>
+        </div>
+      </div>
+      <p class="error" id="menu-error"></p>
+      <details class="briefing">
+        <summary>BRIEFING</summary>
+        <ul>
+          <li>Your <b>clock</b> is your life, your money and your score. It never stops draining.</li>
+          <li>Pick a <b>task</b> from the board, stake time, and send an agent. Agents travel, work, then come home.</li>
+          <li><b>Harvest</b> drains a city. <b>Courier</b> payouts rot in transit. <b>Claim</b> gives steady tithe. <b>Sabotage</b> freezes rivals and leaves a trace. <b>Mercy</b> costs time and restores your mind. <b>Contracts</b> are a gamble.</li>
+          <li>Eastern zones cost more and pay more. Every phase your clock drains faster.</li>
+          <li>Cruelty costs <b>lucidity</b>. Below 45 you will see tasks that are not there. Below 25 the map itself lies.</li>
+          <li>The Ministry lends time. The Ministry always collects.</li>
+          <li>Keys: <b>1-9</b> dispatch task, <b>L</b> loan, <b>R</b> repay, <b>M</b> sound.</li>
+        </ul>
+      </details>
+    </div>
+  </section>
+
+  <!-- LOBBY -->
+  <section id="lobby" class="screen">
+    <div class="terminal">
+      <h2>GRID <span id="lobby-code" class="code"></span></h2>
+      <p class="subtitle">SHARE THIS CODE. CONTROLLERS: <span id="lobby-count"></span>/4</p>
+      <ul id="lobby-players" class="plist"></ul>
+      <div class="row" id="host-controls">
+        <button id="add-ai">WAKE A RIVAL (AI)</button>
+        <button id="start" class="big">START ALLOCATION</button>
+      </div>
+      <p id="lobby-wait" class="subtitle">WAITING FOR HOST&hellip;</p>
+      <p class="error" id="lobby-error"></p>
+    </div>
+  </section>
+
+  <!-- HUD -->
+  <section id="hud" class="screen">
+    <header class="topbar">
+      <div class="clockbox">
+        <div class="label">YOUR TIME</div>
+        <div id="clock" class="clock">0:00:00</div>
+        <div id="rates" class="rates"></div>
+      </div>
+      <div class="meters">
+        <div class="meter"><span>LUCIDITY</span><div class="bar"><i id="lucidity"></i></div><b id="lucidity-n"></b></div>
+        <div class="meter"><span>AGENTS</span><div id="agents" class="pips"></div></div>
+        <div class="meter"><span>DEBT</span><b id="debt">0:00:00</b>
+          <button id="loan" title="L">LOAN +1:00:00</button><button id="repay" title="R">REPAY</button></div>
+      </div>
+      <div class="phasebox">
+        <div class="label">GLOBAL RESERVE</div>
+        <div id="phase" class="phase">PHASE I</div>
+        <div id="phase-left" class="rates"></div>
+        <div id="phase-pips" class="pips"></div>
+      </div>
+    </header>
+
+    <aside class="panel left">
+      <h3>CONTROLLERS</h3>
+      <ul id="players" class="plist"></ul>
+      <h3>SELECTED</h3>
+      <div id="selected" class="selected">Click a node on the map.</div>
+    </aside>
+
+    <aside class="panel right">
+      <h3>TASK BOARD</h3>
+      <ul id="tasks" class="tasks"></ul>
+    </aside>
+
+    <footer class="bottombar">
+      <div id="broadcast" class="broadcast"></div>
+      <ul id="events" class="events"></ul>
+    </footer>
+    <div id="toast" class="toast"></div>
+  </section>
+
+  <!-- END -->
+  <section id="end" class="screen">
+    <div class="terminal">
+      <h1 id="end-title" class="title" data-text="">ALLOCATION COMPLETE</h1>
+      <ol id="end-rank" class="plist"></ol>
+      <button id="again" class="big">RETURN TO TERMINAL</button>
+    </div>
+  </section>
+
+  <div class="crt"></div>
+  <script type="module" src="/js/main.js"></script>
+</body>
+</html>
