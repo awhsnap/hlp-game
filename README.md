@@ -1,9 +1,9 @@
 # HALF-LIFE PROTOCOL (working title)
 
-A browser strategy game about time. Your clock is your life, your currency and
-your score, and it never stops draining. Stake time on tasks across a low-poly
-vector map, outlast your rivals, and try to keep your mind intact while the
-Ministry of Continuity's terminal starts lying to you.
+A real-time browser strategy game about time, played on a low-poly vector map.
+Every city holds a pool of time. Drag from your city to send it; land more than a
+city holds and it is yours. Spend time to upgrade and link your cities, and keep
+your mind intact while the Ministry of Continuity's terminal starts lying to you.
 
 Inspired by the cold, quiet dread of DEFCON and the time-as-money world of *In Time*.
 
@@ -13,31 +13,35 @@ Inspired by the cold, quiet dread of DEFCON and the time-as-money world of *In T
 - **Grid War** (multiplayer): host a grid, share the five-letter code, and play in
   real time with up to 4 controllers. The host can fill empty seats with AI.
 
-## How a match works
+## Time Fronts: how a match works
 
-- Five phases of 90 seconds. Every phase, everyone's clock drains faster.
-- The **task board** lists jobs on map nodes. Each one costs a stake up front.
-  Dispatch one of your 3 agents; it travels, works, then comes home.
+- **Cities** hold time (shown as H:MM) and refill while you own them. Grey cities are
+  neutral and start with a small garrison: grab them early.
+- **Drag** from one of your cities to any city to send a stream (25/50/75/100% with
+  keys 1–4). Streams lose a little time in flight. Landing more than a hostile
+  city holds captures it, upgrades included. Sending to your own city reinforces it.
+- **Click** your city to open the upgrade ring. Upgrades are paid from that city's pool
+  and cost a little upkeep:
 
-| Task | What it does |
+| Upgrade | Effect per tier (max 3) |
 |---|---|
-| Harvest | Drains a node's reserve into your clock. Costs lucidity. Empty nodes become ghost zones. |
-| Courier | Pick up a capsule and carry it to another node. The payout rots in transit. |
-| Claim | Annex a neutral node. It tithes time to you until its reserve runs out. |
-| Sabotage | Freeze a rival's node and skim their clock. They get a trace with your name. |
-| Mercy | Give time away. Restores lucidity; a neutral city joins you. |
-| Contract | Anonymous job. Big payout, a trap, or a piece of the story. |
+| Mint | +50% production, bigger cap |
+| Bulwark | hostile streams shrink 15% on arrival |
+| Relay | streams sent from here fly 30% faster and rot slower |
 
-- **Zones**: eastern zones cost more and pay more.
-- **Lucidity**: cruelty wears it down. Below 45 you see tasks that do not exist.
-  Below 25 the map misreports who owns what and phantom agents appear.
-- **Loans**: the Ministry lends an hour at 20% interest per phase. Debt counts
-  against your final score.
-- **Winning**: last clock running, or the most time (minus debt) when the
-  Global Reserve hits zero.
+- **Trade routes**: shift-drag between two of your cities (or ROUTE in the ring).
+  Both produce 30% more per route, up to two each. Rival streams passing over a route cut it.
+- **Capitals** absorb a further 25% of hostile streams. **Time Banks** produce more and
+  are immune to inflation.
+- **Inflation**: each new phase (five phases of 100 seconds) shrinks every pool outside a bank.
+- **Stimulus**: the Ministry injects 45 minutes into your capital, at 20% interest per
+  phase. Debt counts against your final score.
+- **Lucidity**: captures, cut routes and stimulus wear your mind down. Below 45, rival
+  and neutral numbers are misreported. Below 25, ownership flickers and phantom streams
+  head for your cities.
+- **Winning**: take everything, or hold the most time (minus debt) when phase V ends.
 
-Keys: `1`-`9` dispatch the task in that slot, `L` loan, `R` repay, `M` sound.
-Drag to pan the map, scroll to zoom, click a node to inspect it.
+The in-game "Orders from the Ministry" panel walks new players through the first moves.
 
 ## Architecture
 
@@ -46,10 +50,9 @@ One Go binary, no third-party dependencies.
 ```
 main.go                  entry point; reads PORT and HLP_SPEED
 internal/game/           authoritative simulation (no networking)
-  world.go               zones, nodes, headquarters
-  game.go                clocks, phases, agents, commands
-  tasks.go               task generation and resolution
-  ai.go                  rival personalities
+  world.go               zones, cities, capitals
+  game.go                pools, streams, capture, upgrades, routes, phases, commands
+  ai.go                  rival personalities (expand, defend, invest, attack)
   view.go                per-player views (and lucidity distortions)
   text.go                Ministry broadcasts and lore
 internal/server/         HTTP API, rooms, Server-Sent Events
@@ -69,7 +72,7 @@ web/static/              embedded client: HTML, CSS, JS, vendored Three.js
 | POST | `/api/skirmish` | `{name, rivals}` → `{room, token, player}` |
 | POST | `/api/rooms` | `{name}` → host a Grid War lobby |
 | POST | `/api/rooms/{code}/join` | `{name}` |
-| POST | `/api/rooms/{code}/command` | `{token, type, task?}`; type is `dispatch`, `loan`, `repay`, `add_ai`, `start` |
+| POST | `/api/rooms/{code}/command` | `{token, type, ...}`: `send {from,to,frac}`, `upgrade {node,kind}`, `route {from,to}`, `stimulus`, `repay`, `add_ai`, `start` |
 | GET | `/api/rooms/{code}/stream?token=` | SSE: one `init` event, then `state` events |
 | GET | `/healthz` | |
 
@@ -81,7 +84,7 @@ make fast       # matches run 4x speed (HLP_SPEED=4)
 make test       # vet + unit tests, including an AI-only balance run
 ```
 
-`go test ./internal/game -run Balance -v` prints match length and survival for AI-only games.
+`go test ./internal/game -run Balance -v` prints match length, survivors, upgrades and routes for AI-only games.
 Tuning constants are at the top of `internal/game/game.go`.
 
 ## Deploy to Fly.io
@@ -106,4 +109,4 @@ would not know about rooms created on the first. If Fly ever creates two, run
 - Persist nothing yet: add accounts and match history when needed.
 - Story campaign (*Borrowed Hours*) layered on the same simulation.
 - Reconnect grace for Grid War, spectators, and a public lobby list.
-- Balance: humans currently do better than the AI; tune `AIReaction`, payouts and drain.
+- Balance: AI-only matches are decided by conquest in 4–6 minutes; tune the constants in `game.go` and the AI's think interval.

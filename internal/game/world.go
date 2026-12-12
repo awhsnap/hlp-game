@@ -2,12 +2,12 @@ package game
 
 import "math"
 
-// Zone is a vertical band of the map. Tasks in faster zones cost more and
-// pay more ("Drain" is the zone's stake and payout multiplier).
+// Zone is a vertical band of the map. Cities in richer zones produce more
+// time and start with larger garrisons.
 type Zone struct {
 	ID    int     `json:"id"`
 	Name  string  `json:"name"`
-	Drain float64 `json:"drain"`
+	Yield float64 `json:"yield"`
 	MinX  float64 `json:"minX"`
 	MaxX  float64 `json:"maxX"`
 }

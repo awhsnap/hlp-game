@@ -1,42 +1,35 @@
 import { api, Session } from './net.js';
-import { GridMap, KIND_COLORS } from './map.js';
+import { GridMap } from './map.js';
 import { Sound } from './audio.js';
 
 const $ = (id) => document.getElementById(id);
 const ROMAN = ['I', 'II', 'III', 'IV', 'V'];
-const KIND_LABEL = {
-  harvest: 'HARVEST', courier: 'COURIER', claim: 'CLAIM', sabotage: 'SABOTAGE', mercy: 'MERCY', contract: 'CONTRACT',
-};
+const UPGRADES = [
+  { kind: 'mint', label: 'MINT', what: 'GROWS FASTER', dx: -78, dy: -46 },
+  { kind: 'bulwark', label: 'BULWARK', what: 'BLUNTS ATTACKS', dx: 78, dy: -46 },
+  { kind: 'relay', label: 'RELAY', what: 'SENDS FASTER', dx: -78, dy: 58 },
+];
 
 const map = new GridMap($('map'), $('labels'));
+window.__hlp = { map }; // handy for debugging and automated checks
 const sound = new Sound();
 let session = null;
 let init = null;
 let state = null;
-let clockBase = 0, clockRate = 0, clockAt = 0;
-let lastTickSec = -1;
-let seenEvents = null;
+let totalBase = 0, totalRate = 0, totalAt = 0;
+let seenEvent = null;
 let lastPhase = 0;
 let rivals = 2;
-let visibleTasks = [];
-let hoverTask = null;
+let sendFrac = 0.5;
+let linkFrom = -1;
 let ended = false;
+const done = new Set();
 
 // ---------- formatting ----------
-export function fmtClock(s) {
-  const neg = s < 0;
-  s = Math.max(0, Math.floor(Math.abs(s)));
-  const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, sec = s % 60;
-  return `${neg ? '-' : ''}${h}:${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}`;
-}
-function fmtShort(s) {
-  s = Math.max(0, Math.round(s / 60));
-  const h = Math.floor(s / 60), m = s % 60;
-  return h ? `${h}h${String(m).padStart(2, '0')}m` : `${m}m`;
-}
-function fmtRate(s) {
-  s = Math.round(Math.abs(s));
-  return s >= 60 ? `${Math.floor(s / 60)}m${String(s % 60).padStart(2, '0')}s` : `${s}s`;
+function fmt(m) {
+  const neg = m < 0;
+  const t = Math.round(Math.abs(m));
+  return `${neg ? '-' : ''}${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
 }
 const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
@@ -75,7 +68,6 @@ function callsign() {
   localStorage.setItem('hlp.callsign', v);
   return v || 'CITIZEN';
 }
-
 function menuError(e) { $('menu-error').textContent = e ? String(e.message || e).toUpperCase() : ''; }
 
 for (const b of document.querySelectorAll('.pick')) {
@@ -84,7 +76,6 @@ for (const b of document.querySelectorAll('.pick')) {
     document.querySelectorAll('.pick').forEach((x) => x.classList.toggle('on', x === b));
   });
 }
-
 $('go-skirmish').addEventListener('click', () => begin(() => api('/api/skirmish', { name: callsign(), rivals })));
 $('go-host').addEventListener('click', () => begin(() => api('/api/rooms', { name: callsign() })));
 $('go-join').addEventListener('click', () => {
@@ -110,7 +101,7 @@ function connect(room, token) {
   session = new Session(room, token);
   sessionStorage.setItem('hlp.session', JSON.stringify({ room, token }));
   ended = false;
-  seenEvents = null;
+  seenEvent = null;
   lastPhase = 0;
   session.connect({
     onInit(data) {
@@ -142,16 +133,109 @@ function renderLobby(s) {
 }
 
 async function command(type, extra) {
-  if (!session) return;
+  if (!session) return false;
   try {
     await session.send(type, extra);
-    if (type === 'dispatch') sound.dispatch();
+    return true;
   } catch (e) {
     toast(e.message);
     sound.bad();
     if (state?.status === 'lobby') $('lobby-error').textContent = e.message.toUpperCase();
+    return false;
   }
 }
+
+// ---------- map wiring ----------
+function absorb(nodeId) {
+  const n = state.nodes[nodeId];
+  let a = 1 - 0.15 * n.bulwark;
+  const capital = state.players.some((p) => p.alive && p.hq === nodeId && p.id === n.owner);
+  if (capital) a *= 0.75;
+  return a;
+}
+
+map.dragLabel = (from, over, route) => {
+  if (!state) return '';
+  if (route) {
+    if (over < 0) return `TRADE ROUTE · COSTS ${fmt(init.routeCost)}`;
+    const mine = state.nodes[over].owner === init.you;
+    return mine ? `OPEN TRADE ROUTE · ${fmt(init.routeCost)}` : 'ROUTES ONLY LINK YOUR CITIES';
+  }
+  const amt = Math.floor(state.nodes[from].time * sendFrac);
+  if (over < 0) return `SEND ${fmt(amt)}`;
+  const n = state.nodes[over];
+  const name = init.nodes[over].name;
+  if (n.owner === init.you) return `REINFORCE ${name} +${fmt(amt)}`;
+  const lands = amt * absorb(over) * 0.85; // rough allowance for transit decay
+  const verdict = lands > n.time ? 'SHOULD TAKE IT' : `NEEDS ~${fmt(n.time / absorb(over) / 0.85 - amt + 1)} MORE`;
+  return `SEND ${fmt(amt)} → ${name} · ${verdict}`;
+};
+
+map.onSend = async (from, to) => {
+  if (await command('send', { from, to, frac: sendFrac })) sound.dispatch();
+};
+map.onRoute = async (a, b) => {
+  if (await command('route', { from: a, to: b })) { sound.good(); markDone('route'); }
+};
+map.onSelect = async (id) => {
+  if (linkFrom >= 0) {
+    const a = linkFrom;
+    linkFrom = -1;
+    document.body.classList.remove('linking');
+    if (id >= 0 && id !== a) {
+      map.select(-1);
+      if (await command('route', { from: a, to: id })) { sound.good(); markDone('route'); }
+      return;
+    }
+  }
+  renderRing();
+  renderSelected();
+};
+
+function setFrac(f) {
+  sendFrac = f;
+  document.querySelectorAll('#send-frac button').forEach((b) => b.classList.toggle('on', Number(b.dataset.frac) === f));
+}
+document.querySelectorAll('#send-frac button').forEach((b) => b.addEventListener('click', () => setFrac(Number(b.dataset.frac))));
+
+// ---------- upgrade ring ----------
+function renderRing() {
+  const ring = $('ring');
+  const id = map.selectedNode;
+  const n = state && id >= 0 ? state.nodes[id] : null;
+  if (!n || n.owner !== init.you || state.status !== 'running') { ring.classList.remove('show'); ring.innerHTML = ''; return; }
+  const html = UPGRADES.map((u) => {
+    const tier = n[u.kind];
+    const max = tier >= init.maxTier;
+    const cost = max ? 0 : init.upgradeCost[tier];
+    const dots = '●'.repeat(tier) + '○'.repeat(init.maxTier - tier);
+    return `<button data-up="${u.kind}" style="left:${u.dx}px;top:${u.dy}px" ${max || n.time < cost ? 'disabled' : ''}>
+      <b>${u.label}</b><span class="tiers">${dots}</span><br>${max ? 'MAXED' : `${fmt(cost)} · ${u.what}`}</button>`;
+  });
+  const routeFull = n.routes >= init.maxRoutes;
+  html.push(`<button data-up="route" style="left:78px;top:58px" ${routeFull || n.time < init.routeCost ? 'disabled' : ''}>
+    <b>ROUTE</b><span class="tiers">${'●'.repeat(n.routes)}${'○'.repeat(init.maxRoutes - n.routes)}</span><br>${routeFull ? 'FULL' : `${fmt(init.routeCost)} · PICK A CITY`}</button>`);
+  // only rebuild when something changed, so buttons stay clickable
+  if (ring.dataset.sig !== html.join('')) { ring.innerHTML = html.join(''); ring.dataset.sig = html.join(''); }
+  ring.classList.add('show');
+}
+
+$('ring').addEventListener('pointerdown', async (e) => {
+  const b = e.target.closest('button');
+  if (!b || b.disabled) return;
+  e.stopPropagation();
+  const kind = b.dataset.up;
+  if (kind === 'route') {
+    linkFrom = map.selectedNode;
+    document.body.classList.add('linking');
+    toast('CLICK ANOTHER OF YOUR CITIES TO LINK IT');
+    return;
+  }
+  if (await command('upgrade', { node: map.selectedNode, kind })) {
+    sound.good();
+    if (kind === 'mint') markDone('mint');
+  }
+});
 
 // ---------- game state ----------
 function onState(s) {
@@ -160,16 +244,17 @@ function onState(s) {
   if (!$('hud').classList.contains('active') && !ended) show('hud');
 
   const y = s.you;
-  clockBase = y.clock;
-  clockRate = y.alive && s.status === 'running' ? y.income - y.drain : 0;
-  clockAt = performance.now();
+  totalBase = y.total;
+  totalRate = y.alive && s.status === 'running' ? y.rate : 0;
+  totalAt = performance.now();
 
-  map.update(s, fmtShort);
+  map.update(s, fmt);
   renderTop(s);
   renderPlayers(s);
-  renderTasks(s);
   renderSelected();
+  renderRing();
   renderEvents(s);
+  renderCoach(s);
   $('broadcast').textContent = s.broadcast;
 
   const luc = y.lucidity;
@@ -187,20 +272,21 @@ function onState(s) {
 function renderTop(s) {
   const y = s.you;
   $('rates').innerHTML = y.alive
-    ? `DRAIN <span class="down">−${fmtRate(y.drain)}</span> · TITHE <span class="up">+${fmtRate(y.income)}</span> · PER SECOND`
-    : '<span class="down">YOUR CLOCK HAS STOPPED. YOU MAY WATCH.</span>';
+    ? `<span class="up">+${y.rate.toFixed(1)} MIN/S</span> · ${y.nodes} ${y.nodes === 1 ? 'CITY' : 'CITIES'}`
+    : '<span class="down">YOU HAVE NO TIME LEFT. YOU MAY WATCH.</span>';
   const l = $('lucidity');
   l.style.width = `${y.lucidity}%`;
   l.className = y.lucidity < 25 ? 'crit' : y.lucidity < 45 ? 'warn' : '';
   $('lucidity-n').textContent = Math.round(y.lucidity);
-  $('agents').innerHTML = Array.from({ length: 3 }, (_, i) => `<i class="${i < y.agentsIdle ? 'on' : ''}"></i>`).join('');
-  $('debt').textContent = fmtClock(y.debt);
+  $('debt').textContent = fmt(y.debt);
   $('debt').style.color = y.debt > 0 ? 'var(--red)' : '';
-  $('loan').disabled = !y.alive || y.loans >= y.maxLoans;
-  $('loan').textContent = `LOAN +1:00:00 (${y.maxLoans - y.loans})`;
-  $('repay').disabled = !y.alive || y.debt <= 0 || y.clock <= y.debt + 60;
+  $('stimulus').disabled = !y.alive || y.stimulus >= y.maxStimulus;
+  $('stimulus').textContent = `STIMULUS +${fmt(init.stimulus)} (${y.maxStimulus - y.stimulus})`;
+  $('repay').disabled = !y.alive || y.debt <= 0;
   $('phase').textContent = `PHASE ${ROMAN[Math.min(4, s.phase)]}`;
-  $('phase-left').textContent = s.status === 'running' ? `COLLAPSE IN ${Math.ceil(s.phaseLeft)}s` : 'ALLOCATION CLOSED';
+  $('phase-left').textContent = s.status === 'running'
+    ? (s.phase < 4 ? `INFLATION IN ${Math.ceil(s.phaseLeft)}s` : `FINAL COUNT IN ${Math.ceil(s.phaseLeft)}s`)
+    : 'ALLOCATION CLOSED';
   $('phase-pips').innerHTML = ROMAN.map((_, i) => `<i class="${i < s.phase ? 'spent' : i === s.phase ? 'on' : ''}"></i>`).join('');
 }
 
@@ -209,99 +295,71 @@ function renderPlayers(s) {
     const you = p.id === init.you;
     return `<li class="${p.alive ? '' : 'dead'}"><i class="sw" style="background:${p.color}"></i>
       <span class="nm">${esc(p.name)}${you ? ' ◂' : ''}</span>
-      <span class="tag">${p.alive ? (you ? '' : '~') + fmtShort(p.clock) : 'STOPPED'} · ${p.nodes}N</span></li>`;
+      <span class="tag">${p.alive ? (you ? '' : '~') + fmt(p.total) : 'GONE'} · ${p.nodes}C</span></li>`;
   }).join('');
 }
 
-function taskEffect(t) {
-  switch (t.kind) {
-    case 'harvest': return `+${fmtShort(t.payout)}`;
-    case 'courier': return `+${fmtShort(t.payout)}↓`;
-    case 'claim': return 'TITHE';
-    case 'sabotage': return `FREEZE +${fmtShort(t.payout)}`;
-    case 'mercy': return `MIND +${t.lucidity}`;
-    default: return '???';
-  }
-}
-
-function renderTasks(s) {
-  const you = init.you;
-  const open = s.tasks.filter((t) => t.claimedBy === -1).sort((a, b) => a.expiresIn - b.expiresIn);
-  const mine = s.tasks.filter((t) => t.claimedBy === you);
-  visibleTasks = open;
-  const node = (id) => init.nodes[id].name;
-  const html = [];
-  open.forEach((t, i) => {
-    const max = 65;
-    html.push(`<li class="task ${t.id === hoverTask ? 'sel' : ''}" data-id="${t.id}">
-      <span class="idx">${i < 9 ? `[${i + 1}]` : ''}</span>
-      <div class="k k-${t.kind}">${KIND_LABEL[t.kind]}</div>
-      <div class="where">${esc(node(t.node))}${t.target >= 0 ? ` → ${esc(node(t.target))}` : ''} · ${Math.round(t.duration)}s WORK${t.lucidity < 0 ? ` · MIND ${t.lucidity}` : ''}</div>
-      <div class="nums"><span class="cost">STAKE ${fmtShort(t.cost)}</span><span class="pay">${taskEffect(t)}</span></div>
-      <div class="exp" style="transform:scaleX(${Math.min(1, t.expiresIn / max)});background:${KIND_COLORS[t.kind]}"></div></li>`);
-  });
-  for (const t of mine) {
-    html.push(`<li class="task mine" data-id="${t.id}"><div class="k k-${t.kind}">${KIND_LABEL[t.kind]} · YOUR AGENT</div>
-      <div class="where">${esc(node(t.node))}${t.target >= 0 ? ` → ${esc(node(t.target))}` : ''}</div>
-      <div class="nums"><span>IN PROGRESS</span><span class="pay">${taskEffect(t)}</span></div></li>`);
-  }
-  if (!html.length) html.push('<li class="selected">THE BOARD IS EMPTY. WAIT.</li>');
-  $('tasks').innerHTML = html.join('');
-}
-
-// pointerdown, not click: the board re-renders five times a second and a
-// click whose press and release land on different renders is dropped
-$('tasks').addEventListener('pointerdown', (e) => {
-  if (e.button !== 0) return;
-  const li = e.target.closest('.task');
-  if (!li || li.classList.contains('mine')) return;
-  command('dispatch', { task: Number(li.dataset.id) });
-});
-$('tasks').addEventListener('mouseover', (e) => {
-  const li = e.target.closest('.task');
-  hoverTask = li ? Number(li.dataset.id) : null;
-  map.setHoverTask(hoverTask);
-});
-$('tasks').addEventListener('mouseleave', () => { hoverTask = null; map.setHoverTask(null); });
-
-map.onSelect = () => renderSelected();
-
 function renderSelected() {
   const id = map.selectedNode;
-  if (!state || id < 0 || !init) { $('selected').textContent = 'CLICK A NODE ON THE MAP.'; return; }
+  if (!state || id < 0 || !init) { $('selected').textContent = 'CLICK A CITY ON THE MAP.'; return; }
   const d = init.nodes[id], n = state.nodes[id];
   const owner = n.owner >= 0 ? state.players[n.owner] : null;
   const zone = init.zones[d.zone];
-  const tasks = state.tasks.filter((t) => t.node === id && t.claimedBy === -1);
-  $('selected').innerHTML = `<b>${esc(d.name)}</b> ${d.kind === 'bank' ? '· TIME BANK' : ''}<br>
-    ZONE <b>${zone.name}</b> ×${zone.drain.toFixed(2)}<br>
+  const mine = n.owner === init.you;
+  const ups = ['mint', 'bulwark', 'relay'].map((k) => `${k.toUpperCase()} ${'●'.repeat(n[k])}${'○'.repeat(init.maxTier - n[k])}`).join('<br>');
+  $('selected').innerHTML = `<b>${esc(d.name)}</b>${d.kind === 'bank' ? ' · TIME BANK' : ''}<br>
     HELD BY <b style="color:${owner ? owner.color : ''}">${owner ? esc(owner.name) : 'NO ONE'}</b><br>
-    RESERVE <b>${n.ghost ? 'NONE — GHOST ZONE' : fmtClock(n.reserve)}</b>${n.frozen ? '<br><b style="color:#4dd2ff">FROZEN</b>' : ''}<br>
-    OPEN TASKS <b>${tasks.length ? tasks.map((t) => KIND_LABEL[t.kind]).join(', ') : 'NONE'}</b>`;
+    TIME <b>${fmt(n.time)}</b> / ${fmt(n.cap)}${n.owner >= 0 ? ` · ${n.rate >= 0 ? '+' : ''}${n.rate.toFixed(2)}/S` : ''}<br>
+    ZONE <b>${zone.name}</b> · YIELD ×${zone.yield.toFixed(2)}<br>
+    ROUTES <b>${n.routes}/${init.maxRoutes}</b>${d.kind === 'bank' ? '<br><b>IMMUNE TO INFLATION</b>' : ''}
+    <div class="ups">${ups}</div>
+    ${mine ? '' : n.owner >= 0 ? `<br>TO TAKE IT, LAND MORE THAN <b>${fmt(n.time / absorb(id))}</b>.` : `<br>LAND MORE THAN <b>${fmt(n.time)}</b> TO TAKE IT.`}`;
 }
 
 function renderEvents(s) {
   const ev = s.events || [];
-  // the server keeps only the last 40 events, so find new ones by their key
   const key = (e) => `${e.t}|${e.text}`;
-  const lastIdx = seenEvents ? ev.findIndex((e) => key(e) === seenEvents) : ev.length - 1;
+  const lastIdx = seenEvent ? ev.findIndex((e) => key(e) === seenEvent) : ev.length - 1;
   const fresh = ev.slice(lastIdx + 1);
-  if (seenEvents && fresh.length) {
+  if (seenEvent && fresh.length) {
     if (fresh.some((e) => e.kind === 'bad' || e.kind === 'trace')) sound.bad();
     else if (fresh.some((e) => e.kind === 'good')) sound.good();
+    if (fresh.some((e) => e.text.startsWith('YOU TOOK'))) markDone('rival');
   }
-  if (ev.length) seenEvents = key(ev[ev.length - 1]);
+  if (ev.length) seenEvent = key(ev[ev.length - 1]);
   $('events').innerHTML = ev.slice(-7).reverse().map((e) => `<li class="${e.kind}">${esc(e.text)}</li>`).join('');
 }
 
+// ---------- coach ----------
+const STEPS = [
+  { id: 'expand', text: 'Drag from your capital onto a nearby grey city to take it.' },
+  { id: 'mint', text: 'Click one of your cities and buy a MINT.' },
+  { id: 'route', text: 'Shift-drag between two of your cities to open a trade route.' },
+  { id: 'rival', text: 'Take a city from a rival.' },
+  { id: 'win', text: 'Hold the most time when phase V ends, or take everything.' },
+];
+function markDone(id) { done.add(id); }
+function renderCoach(s) {
+  if (s.you.nodes >= 2) markDone('expand');
+  if (s.nodes.some((n) => n.owner === init.you && n.mint > 0)) markDone('mint');
+  if (s.routes.some((r) => r.owner === init.you)) markDone('route');
+  let current = false;
+  $('steps').innerHTML = STEPS.map((st) => {
+    const isDone = done.has(st.id);
+    const cls = isDone ? 'done' : !current ? ((current = true), 'now') : '';
+    return `<li class="${cls}">${st.text}</li>`;
+  }).join('');
+}
+
 function renderEnd(s) {
-  const ranked = [...s.players].sort((a, b) => (b.alive - a.alive) || (b.clock - a.clock));
+  const ranked = [...s.players].sort((a, b) => (b.alive - a.alive) || (b.total - a.total));
   const won = s.winner === init.you;
-  const title = won ? 'YOU ARE CONTINUOUS' : s.you.alive ? 'YOU ENDURED. IT WAS NOT ENOUGH.' : 'YOUR CLOCK HAS STOPPED';
+  const title = won ? 'YOU ARE CONTINUOUS' : s.you.alive ? 'YOU ENDURED. IT WAS NOT ENOUGH.' : 'YOUR TIME HAS RUN OUT';
   $('end-title').textContent = title;
   $('end-title').dataset.text = title;
   $('end-rank').innerHTML = ranked.map((p) => `<li class="${p.alive ? '' : 'dead'}"><i class="sw" style="background:${p.color}"></i>
-    <span class="nm">${esc(p.name)}${p.id === s.winner ? ' ★' : ''}</span><span class="tag">${p.alive ? fmtClock(p.clock) : 'STOPPED'}</span></li>`).join('');
+    <span class="nm">${esc(p.name)}${p.id === s.winner ? ' ★' : ''}</span><span class="tag">${p.alive ? fmt(p.total) : 'GONE'} · ${p.nodes}C</span></li>`).join('');
+  $('ring').classList.remove('show');
   show('end');
   if (won) sound.good(); else sound.bad();
 }
@@ -314,18 +372,20 @@ $('again').addEventListener('click', () => {
 });
 
 // ---------- controls ----------
-$('loan').addEventListener('click', () => command('loan'));
+$('stimulus').addEventListener('click', () => command('stimulus'));
 $('repay').addEventListener('click', () => command('repay'));
 window.addEventListener('keydown', (e) => {
   if (e.target.tagName === 'INPUT') return;
   if (e.key === 'm' || e.key === 'M') toast(sound.toggle() ? 'SOUND OFF' : 'SOUND ON');
-  if (!state || state.status !== 'running') return;
-  if (/^[1-9]$/.test(e.key)) {
-    const t = visibleTasks[Number(e.key) - 1];
-    if (t) command('dispatch', { task: t.id });
+  if (e.key === 'Escape') {
+    linkFrom = -1;
+    document.body.classList.remove('linking');
+    map.select(-1);
   }
-  if (e.key === 'l' || e.key === 'L') command('loan');
-  if (e.key === 'r' || e.key === 'R') command('repay');
+  if (!state || state.status !== 'running') return;
+  const fr = { 1: 0.25, 2: 0.5, 3: 0.75, 4: 1 }[e.key];
+  if (fr) setFrac(fr);
+  if (e.key === 's' || e.key === 'S') command('stimulus');
 });
 
 // ---------- render loop ----------
@@ -334,19 +394,18 @@ function loop() {
   requestAnimationFrame(loop);
   map.frame();
   if (!state || state.status === 'lobby') return;
-  const elapsed = (performance.now() - clockAt) / 1000;
-  const clock = Math.max(0, clockBase + clockRate * Math.min(elapsed, 0.5));
-  let text = fmtClock(clock);
+  const elapsed = (performance.now() - totalAt) / 1000;
+  const total = Math.max(0, totalBase + totalRate * Math.min(elapsed, 0.5));
+  let text = fmt(total);
   if (state.you.lucidity < 25 && Math.random() < 0.06) {
     text = text.replace(/\d/g, (d) => (Math.random() < 0.4 ? GLYPHS[Math.floor(Math.random() * GLYPHS.length)] : d));
   }
-  const el = $('clock');
-  el.textContent = text;
-  el.classList.toggle('low', clock < 1800 && state.you.alive);
-  const sec = Math.floor(performance.now() / 1000);
-  if (sec !== lastTickSec && state.status === 'running' && state.you.alive) {
-    lastTickSec = sec;
-    sound.tick(clock < 1800);
+  $('clock').textContent = text;
+  $('clock').classList.toggle('low', total < 15 && state.you.alive);
+  const ring = $('ring');
+  if (ring.classList.contains('show')) {
+    const p = map.nodeScreen(map.selectedNode);
+    if (p) { ring.style.left = `${p.x}px`; ring.style.top = `${p.y}px`; ring.style.visibility = ''; } else ring.style.visibility = 'hidden';
   }
 }
 

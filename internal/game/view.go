@@ -7,13 +7,20 @@ import (
 
 // InitView is the static information a client needs once.
 type InitView struct {
-	You       int        `json:"you"`
-	HQ        int        `json:"hq"`
-	Zones     []Zone     `json:"zones"`
-	Nodes     []NodeDef  `json:"nodes"`
-	PhaseLen  float64    `json:"phaseLen"`
-	Phases    int        `json:"phases"`
-	MapBounds [4]float64 `json:"bounds"`
+	You         int               `json:"you"`
+	HQ          int               `json:"hq"`
+	Zones       []Zone            `json:"zones"`
+	Nodes       []NodeDef         `json:"nodes"`
+	PhaseLen    float64           `json:"phaseLen"`
+	Phases      int               `json:"phases"`
+	Bounds      [4]float64        `json:"bounds"`
+	UpgradeCost []float64         `json:"upgradeCost"`
+	MaxTier     int               `json:"maxTier"`
+	RouteCost   float64           `json:"routeCost"`
+	RouteRange  float64           `json:"routeRange"`
+	MaxRoutes   int               `json:"maxRoutes"`
+	Stimulus    float64           `json:"stimulus"`
+	Upgrades    map[string]string `json:"upgrades"`
 }
 
 func (g *Game) Init(pid int) InitView {
@@ -22,20 +29,24 @@ func (g *Game) Init(pid int) InitView {
 		hq = g.Players[pid].HQ
 	}
 	return InitView{You: pid, HQ: hq, Zones: Zones, Nodes: NodeDefs, PhaseLen: PhaseLen, Phases: PhaseCount,
-		MapBounds: [4]float64{MapMinX, MapMaxX, MapMinZ, MapMaxZ}}
+		Bounds: [4]float64{MapMinX, MapMaxX, MapMinZ, MapMaxZ}, UpgradeCost: UpgradeCost[:], MaxTier: MaxTier,
+		RouteCost: RouteCost, RouteRange: RouteRange, MaxRoutes: MaxRoutesPerNode, Stimulus: StimulusAmount,
+		Upgrades: map[string]string{
+			"mint":    "+50% production per tier",
+			"bulwark": "hostile streams shrink 15% per tier",
+			"relay":   "streams from here fly faster and rot slower",
+		}}
 }
 
 type YouView struct {
-	Clock    float64 `json:"clock"`
-	Drain    float64 `json:"drain"`
-	Income   float64 `json:"income"`
-	Lucidity float64 `json:"lucidity"`
-	Debt     float64 `json:"debt"`
-	Loans    int     `json:"loans"`
-	MaxLoans int     `json:"maxLoans"`
-	Agents   int     `json:"agentsIdle"`
-	Alive    bool    `json:"alive"`
-	HQ       int     `json:"hq"`
+	Lucidity    float64 `json:"lucidity"`
+	Debt        float64 `json:"debt"`
+	Stimulus    int     `json:"stimulus"`
+	MaxStimulus int     `json:"maxStimulus"`
+	Alive       bool    `json:"alive"`
+	Total       float64 `json:"total"`
+	Rate        float64 `json:"rate"`
+	Nodes       int     `json:"nodes"`
 }
 
 type PlayerView struct {
@@ -44,7 +55,7 @@ type PlayerView struct {
 	Color string  `json:"color"`
 	AI    bool    `json:"ai"`
 	Alive bool    `json:"alive"`
-	Clock float64 `json:"clock"` // rounded for rivals: intelligence is imperfect
+	Total float64 `json:"total"`
 	HQ    int     `json:"hq"`
 	Nodes int     `json:"nodes"`
 }
@@ -52,34 +63,30 @@ type PlayerView struct {
 type NodeView struct {
 	ID      int     `json:"id"`
 	Owner   int     `json:"owner"`
-	Reserve float64 `json:"reserve"`
-	Max     float64 `json:"max"`
-	Ghost   bool    `json:"ghost"`
-	Frozen  bool    `json:"frozen"`
+	Time    float64 `json:"time"`
+	Cap     float64 `json:"cap"`
+	Rate    float64 `json:"rate"`
+	Mint    int     `json:"mint"`
+	Bulwark int     `json:"bulwark"`
+	Relay   int     `json:"relay"`
+	Routes  int     `json:"routes"`
 }
 
-type TaskView struct {
-	ID        int     `json:"id"`
-	Kind      string  `json:"kind"`
-	Node      int     `json:"node"`
-	Target    int     `json:"target"`
-	Cost      float64 `json:"cost"`
-	Payout    float64 `json:"payout"`
-	Duration  float64 `json:"duration"`
-	Lucidity  float64 `json:"lucidity"`
-	ExpiresIn float64 `json:"expiresIn"`
-	ClaimedBy int     `json:"claimedBy"`
+type FleetView struct {
+	ID       int     `json:"id"`
+	Owner    int     `json:"owner"`
+	From     int     `json:"from"`
+	To       int     `json:"to"`
+	Progress float64 `json:"p"`
+	Speed    float64 `json:"v"` // progress per second, for smooth client motion
+	Amount   float64 `json:"amount"`
 }
 
-type AgentView struct {
-	ID    int     `json:"id"`
-	Owner int     `json:"owner"`
-	X     float64 `json:"x"`
-	Z     float64 `json:"z"`
-	TX    float64 `json:"tx"`
-	TZ    float64 `json:"tz"`
-	State string  `json:"state"`
-	Task  int     `json:"task"`
+type RouteView struct {
+	ID    int `json:"id"`
+	Owner int `json:"owner"`
+	A     int `json:"a"`
+	B     int `json:"b"`
 }
 
 type View struct {
@@ -92,8 +99,8 @@ type View struct {
 	You       YouView      `json:"you"`
 	Players   []PlayerView `json:"players"`
 	Nodes     []NodeView   `json:"nodes"`
-	Tasks     []TaskView   `json:"tasks"`
-	Agents    []AgentView  `json:"agents"`
+	Fleets    []FleetView  `json:"fleets"`
+	Routes    []RouteView  `json:"routes"`
 	Events    []Event      `json:"events"`
 }
 
@@ -106,37 +113,33 @@ func hash(parts ...int) uint32 {
 }
 
 // View builds what one player is allowed to see. Low lucidity makes the
-// interface lie: phantom agents appear and node ownership is misreported.
+// terminal lie: below 45 rival and neutral pools are misreported; below 25
+// ownership flickers and phantom streams head for your cities.
 func (g *Game) View(pid int) View {
 	v := View{Status: g.Status, Now: g.Now, Phase: g.Phase, Broadcast: g.Broadcast, Winner: g.Winner,
-		Players: []PlayerView{}, Nodes: []NodeView{}, Tasks: []TaskView{}, Agents: []AgentView{}, Events: []Event{}}
+		Players: []PlayerView{}, Nodes: []NodeView{}, Fleets: []FleetView{}, Routes: []RouteView{}, Events: []Event{}}
 	v.PhaseLeft = math.Max(0, float64(g.Phase+1)*PhaseLen-g.Now)
 	if g.Status == StatusLobby {
 		v.PhaseLeft = PhaseLen
 	}
 
-	var me *Player
+	lucid := 100.0
 	if pid >= 0 && pid < len(g.Players) {
-		me = g.Players[pid]
-		idle := 0
-		for _, a := range g.Agents {
-			if a.Owner == pid && a.State == "idle" {
-				idle++
+		me := g.Players[pid]
+		lucid = me.Lucidity
+		v.You = YouView{Lucidity: me.Lucidity, Debt: me.Debt, Stimulus: me.Stimulus, MaxStimulus: MaxStimulus,
+			Alive: me.Alive, Total: g.Total(pid)}
+		for _, n := range g.Nodes {
+			if n.Owner == pid {
+				v.You.Nodes++
+				if n.Time < n.Cap() {
+					v.You.Rate += g.Rate(n)
+				}
 			}
 		}
-		drain := 0.0
-		if g.Status == StatusRunning && me.Alive {
-			drain = g.DrainRate(me)
-		}
-		v.You = YouView{Clock: me.Clock, Drain: drain, Income: g.IncomeRate(me), Lucidity: me.Lucidity,
-			Debt: me.Debt, Loans: me.Loans, MaxLoans: MaxLoans, Agents: idle, Alive: me.Alive, HQ: me.HQ}
 		v.Events = append(v.Events, me.events...)
 	}
-	lucid := 100.0
-	if me != nil {
-		lucid = me.Lucidity
-	}
-	window := int(g.Now / 5)
+	window := int(g.Now / 3)
 
 	for _, p := range g.Players {
 		owned := 0
@@ -145,50 +148,57 @@ func (g *Game) View(pid int) View {
 				owned++
 			}
 		}
-		clock := p.Clock
+		total := g.Total(p.ID)
 		if p.ID != pid {
-			clock = math.Round(clock/600) * 600
+			total = math.Round(total/10) * 10
 		}
 		v.Players = append(v.Players, PlayerView{ID: p.ID, Name: p.Name, Color: p.Color, AI: p.IsAI,
-			Alive: p.Alive, Clock: clock, HQ: p.HQ, Nodes: owned})
+			Alive: p.Alive, Total: total, HQ: p.HQ, Nodes: owned})
 	}
 
 	for _, n := range g.Nodes {
-		owner := n.Owner
-		if lucid < PhantomLucidity && len(g.Players) > 1 && !g.isHQ(n.ID) && hash(n.ID, window, pid)%7 == 0 {
-			owner = int(hash(n.ID, window) % uint32(len(g.Players)))
+		nv := NodeView{ID: n.ID, Owner: n.Owner, Time: n.Time, Cap: n.Cap(), Rate: g.Rate(n),
+			Mint: n.Mint, Bulwark: n.Bulwark, Relay: n.Relay, Routes: g.routesAt(n.ID)}
+		if n.Owner != pid && lucid < LieLucidity {
+			// the lower your lucidity, the wilder the misreport
+			spread := (LieLucidity - lucid) / LieLucidity * 0.7
+			r := float64(hash(n.ID, window, pid)%1000)/1000*2 - 1
+			nv.Time = math.Max(1, n.Time*(1+r*spread))
 		}
-		v.Nodes = append(v.Nodes, NodeView{ID: n.ID, Owner: owner, Reserve: n.Reserve, Max: n.MaxReserve,
-			Ghost: n.Ghost, Frozen: g.Now < n.FrozenUntil})
+		if lucid < PhantomLucidity && n.Owner != pid && len(g.Players) > 1 && hash(n.ID, window/2, pid)%6 == 0 {
+			nv.Owner = int(hash(n.ID, window) % uint32(len(g.Players)))
+		}
+		v.Nodes = append(v.Nodes, nv)
 	}
 
-	for _, t := range g.Tasks {
-		if t.Private >= 0 && t.Private != pid {
-			continue
-		}
-		v.Tasks = append(v.Tasks, TaskView{ID: t.ID, Kind: t.Kind, Node: t.Node, Target: t.Target,
-			Cost: t.Cost, Payout: t.Payout, Duration: t.Duration, Lucidity: t.Lucidity,
-			ExpiresIn: math.Max(0, t.Expires-g.Now), ClaimedBy: t.ClaimedBy})
+	for _, f := range g.Fleets {
+		v.Fleets = append(v.Fleets, FleetView{ID: f.ID, Owner: f.Owner, From: f.From, To: f.To,
+			Progress: f.Progress, Speed: f.Speed / f.Dist, Amount: f.Amount})
 	}
-
-	for _, a := range g.Agents {
-		if a.State == "idle" {
-			continue
+	if lucid < PhantomLucidity && pid >= 0 && len(g.Players) > 1 {
+		// phantom streams aimed at your own cities
+		var targets []int
+		for _, n := range g.Nodes {
+			if n.Owner == pid {
+				targets = append(targets, n.ID)
+			}
 		}
-		av := AgentView{ID: a.ID, Owner: a.Owner, X: a.X, Z: a.Z, TX: a.TX, TZ: a.TZ, State: a.State}
-		if a.Owner == pid {
-			av.Task = a.TaskID
-		}
-		v.Agents = append(v.Agents, av)
-	}
-	if lucid < PhantomLucidity && len(g.Players) > 1 {
-		for i := 0; i < 3; i++ {
-			ang := g.Now*0.15 + float64(i)*2.1
+		for i := 0; i < 2 && len(targets) > 0; i++ {
+			cycle := int(g.Now/8) + i*7
+			to := targets[int(hash(cycle, pid)%uint32(len(targets)))]
+			from := int(hash(cycle, pid, 3) % uint32(len(g.Nodes)))
+			if from == to {
+				continue
+			}
 			owner := (pid + 1 + i) % len(g.Players)
-			v.Agents = append(v.Agents, AgentView{ID: -1 - i, Owner: owner,
-				X: math.Cos(ang) * (20 + float64(i)*12), Z: math.Sin(ang*1.3) * 18,
-				TX: math.Cos(ang+0.3) * 30, TZ: math.Sin(ang+0.3) * 18, State: "out"})
+			d := dist(g.Nodes[from].X, g.Nodes[from].Z, g.Nodes[to].X, g.Nodes[to].Z)
+			v.Fleets = append(v.Fleets, FleetView{ID: -1 - i, Owner: owner, From: from, To: to,
+				Progress: math.Mod(g.Now, 8) / 8, Speed: 1.0 / 8, Amount: math.Round(20 + d)})
 		}
+	}
+
+	for _, r := range g.Routes {
+		v.Routes = append(v.Routes, RouteView{ID: r.ID, Owner: r.Owner, A: r.A, B: r.B})
 	}
 	return v
 }

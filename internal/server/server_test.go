@@ -74,11 +74,15 @@ func TestSkirmishStreamAndCommand(t *testing.T) {
 		t.Fatalf("callsign not sanitized: %v", name)
 	}
 
-	code, _ = post(t, ts.URL+"/api/rooms/"+room+"/command", `{"token":"`+tok+`","type":"loan"}`)
+	code, _ = post(t, ts.URL+"/api/rooms/"+room+"/command", `{"token":"`+tok+`","type":"send","from":0,"to":1,"frac":0.5}`)
 	if code != 200 {
-		t.Fatalf("loan: %d", code)
+		t.Fatalf("send: %d", code)
 	}
-	code, _ = post(t, ts.URL+"/api/rooms/"+room+"/command", `{"token":"nope","type":"loan"}`)
+	code, _ = post(t, ts.URL+"/api/rooms/"+room+"/command", `{"token":"`+tok+`","type":"upgrade","node":15,"kind":"mint"}`)
+	if code != http.StatusConflict {
+		t.Fatalf("upgrading a rival city should conflict, got %d", code)
+	}
+	code, _ = post(t, ts.URL+"/api/rooms/"+room+"/command", `{"token":"nope","type":"stimulus"}`)
 	if code != http.StatusForbidden {
 		t.Fatalf("bad token: %d", code)
 	}

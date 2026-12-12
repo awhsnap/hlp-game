@@ -172,9 +172,13 @@ func (s *Server) command(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Token string `json:"token"`
-		Type  string `json:"type"`
-		Task  int    `json:"task"`
+		Token string  `json:"token"`
+		Type  string  `json:"type"`
+		From  int     `json:"from"`
+		To    int     `json:"to"`
+		Frac  float64 `json:"frac"`
+		Node  int     `json:"node"`
+		Kind  string  `json:"kind"`
 	}
 	if err := decode(r, &req); err != nil {
 		fail(w, http.StatusBadRequest, "bad request")
@@ -191,10 +195,14 @@ func (s *Server) command(w http.ResponseWriter, r *http.Request) {
 	g := room.Game
 	var err error
 	switch req.Type {
-	case "dispatch":
-		err = g.Dispatch(pid, req.Task)
-	case "loan":
-		err = g.TakeLoan(pid)
+	case "send":
+		err = g.Send(pid, req.From, req.To, req.Frac)
+	case "upgrade":
+		err = g.Upgrade(pid, req.Node, req.Kind)
+	case "route":
+		err = g.Link(pid, req.From, req.To)
+	case "stimulus":
+		err = g.TakeStimulus(pid)
 	case "repay":
 		err = g.Repay(pid)
 	case "add_ai", "start":

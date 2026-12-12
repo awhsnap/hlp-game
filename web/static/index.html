@@ -16,7 +16,7 @@
     <div class="terminal">
       <pre class="boot" id="boot"></pre>
       <h1 class="title" data-text="HALF-LIFE PROTOCOL">HALF-LIFE PROTOCOL</h1>
-      <p class="subtitle">MINISTRY OF CONTINUITY &middot; TIME ALLOCATION TERMINAL</p>
+      <p class="subtitle">TIME FRONTS &middot; MINISTRY OF CONTINUITY ALLOCATION TERMINAL</p>
       <label class="field">CALLSIGN <input id="name" maxlength="16" autocomplete="off" spellcheck="false" value="CITIZEN"></label>
 
       <div class="modes">
@@ -38,16 +38,14 @@
         </div>
       </div>
       <p class="error" id="menu-error"></p>
-      <details class="briefing">
+      <details class="briefing" open>
         <summary>BRIEFING</summary>
         <ul>
-          <li>Your <b>clock</b> is your life, your money and your score. It never stops draining.</li>
-          <li>Pick a <b>task</b> from the board, stake time, and send an agent. Agents travel, work, then come home.</li>
-          <li><b>Harvest</b> drains a city. <b>Courier</b> payouts rot in transit. <b>Claim</b> gives steady tithe. <b>Sabotage</b> freezes rivals and leaves a trace. <b>Mercy</b> costs time and restores your mind. <b>Contracts</b> are a gamble.</li>
-          <li>Eastern zones cost more and pay more. Every phase your clock drains faster.</li>
-          <li>Cruelty costs <b>lucidity</b>. Below 45 you will see tasks that are not there. Below 25 the map itself lies.</li>
-          <li>The Ministry lends time. The Ministry always collects.</li>
-          <li>Keys: <b>1-9</b> dispatch task, <b>L</b> loan, <b>R</b> repay, <b>M</b> sound.</li>
+          <li>Every city holds <b>time</b>. Yours refill on their own.</li>
+          <li><b>Drag</b> from your city to any city to send time. Send more than a city holds and it is yours.</li>
+          <li><b>Click</b> your city to upgrade it: <b>Mint</b> grows time faster, <b>Bulwark</b> blunts attacks, <b>Relay</b> sends faster.</li>
+          <li><b>Shift-drag</b> between two of your cities to open a trade route. Both produce more. Enemy streams that cross it cut it.</li>
+          <li>Each phase, the Ministry's inflation eats into every pool outside a bank. Hold the most time when the fifth phase ends, or take everything.</li>
         </ul>
       </details>
     </div>
@@ -73,14 +71,18 @@
     <header class="topbar">
       <div class="clockbox">
         <div class="label">YOUR TIME</div>
-        <div id="clock" class="clock">0:00:00</div>
+        <div id="clock" class="clock">0:00</div>
         <div id="rates" class="rates"></div>
       </div>
       <div class="meters">
+        <div class="meter"><span>SEND</span>
+          <div class="seg" id="send-frac">
+            <button data-frac="0.25">25%<small>1</small></button><button data-frac="0.5" class="on">50%<small>2</small></button><button data-frac="0.75">75%<small>3</small></button><button data-frac="1">ALL<small>4</small></button>
+          </div>
+        </div>
         <div class="meter"><span>LUCIDITY</span><div class="bar"><i id="lucidity"></i></div><b id="lucidity-n"></b></div>
-        <div class="meter"><span>AGENTS</span><div id="agents" class="pips"></div></div>
-        <div class="meter"><span>DEBT</span><b id="debt">0:00:00</b>
-          <button id="loan" title="L">LOAN +1:00:00</button><button id="repay" title="R">REPAY</button></div>
+        <div class="meter"><span>DEBT</span><b id="debt">0:00</b>
+          <button id="stimulus" title="S">STIMULUS</button><button id="repay">REPAY</button></div>
       </div>
       <div class="phasebox">
         <div class="label">GLOBAL RESERVE</div>
@@ -94,13 +96,24 @@
       <h3>CONTROLLERS</h3>
       <ul id="players" class="plist"></ul>
       <h3>SELECTED</h3>
-      <div id="selected" class="selected">Click a node on the map.</div>
+      <div id="selected" class="selected">Click a city on the map.</div>
     </aside>
 
-    <aside class="panel right">
-      <h3>TASK BOARD</h3>
-      <ul id="tasks" class="tasks"></ul>
+    <aside class="panel right" id="coach">
+      <h3>ORDERS FROM THE MINISTRY</h3>
+      <ol id="steps" class="steps"></ol>
+      <h3>CONTROLS</h3>
+      <ul class="keys">
+        <li><b>DRAG</b> your city → any city: send time</li>
+        <li><b>CLICK</b> your city: upgrades</li>
+        <li><b>SHIFT-DRAG</b> your city → your city: trade route</li>
+        <li><b>1–4</b> send 25 / 50 / 75 / 100%</li>
+        <li><b>DRAG</b> empty ground: pan · <b>SCROLL</b>: zoom</li>
+        <li><b>S</b> stimulus · <b>M</b> sound · <b>ESC</b> close</li>
+      </ul>
     </aside>
+
+    <div id="ring" class="ring"></div>
 
     <footer class="bottombar">
       <div id="broadcast" class="broadcast"></div>
